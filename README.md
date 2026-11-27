@@ -83,3 +83,36 @@ npm run dev
 
 领域：数据工程
 子方向：数据采集、爬虫与RPA
+
+## 实际片段、落盘回执与重启对账
+
+媒体分片页在元信息登记之外，支持把**实际片段字节**与**校验依据**真正持久化到磁盘：
+
+- 媒体分片页：行内操作「提交实际片段」「查看落盘回执」「下载片段」，页内还有
+  「实际片段落盘与对账」表；提交弹窗支持文本或原始文件（Base64），也可只登空回执。
+- 分片水位 / 分片进度页（导航「分片进度」别名路由 `/shard_progress`）：值班员凭
+  **批次（轮次）+ 片号 + 校验值**「领取」，页面逐项展示是否已恢复、校验是否匹配、
+  以及还缺哪项依据（落盘回执 / 元信息登记）。
+- 身份键为「批次 + 片号」：同轮同号重送幂等去重、只计一次；不同批次（轮次）的同片号
+  是互相独立的实物（A/2 与 B/2 互不覆盖）。
+- 进度铁律：只有**磁盘字节可取回（非空）且实时重算校验值与校验依据匹配**的片段，
+  其字节才计入可验证进度；空回执（如 A/3）、缺字节、校验不符都会成为连续进度的阻断项，
+  不得跳过。进度口径见 `GET /api/shard_watermark/progress?batch=A`。
+- 重启恢复：片段对象、回执索引与通用表快照默认落在 `backend/data/`
+  （可用环境变量 `SHARD_VAULT_DIR`、`DFZR_STORE_FILE` 覆盖）。启动时自动扫描对象目录，
+  把「字节已写完、登记中断」的孤儿实物恢复为待对账状态。
+
+主要接口（同一能力提供若干路径/字段别名，中英文入参均可）：
+
+```text
+POST /api/media_shard/fragments            # 提交实际片段（JSON / multipart / urlencoded）
+POST /api/media_shard/fragments/interrupt  # 演练支撑：只写字节、不登回执（模拟登记中断）
+GET  /api/media_shard/fragments            # 全部实物与对账状态
+GET  /api/media_shard/fragments/receipt?batch=A&seq=2
+GET  /api/media_shard/fragments/download?batch=A&seq=2
+POST /api/shard_watermark/claim            # body: {batch, seq, checksum} 领取核对
+GET  /api/shard_watermark/progress?batch=A # 可验证片数/字节/连续位置/阻断项
+```
+
+校验值兼容 8 位 md5 前缀（仓库既有约定）、完整 md5/sha1/sha256 及其前缀、crc32/adler32。
+

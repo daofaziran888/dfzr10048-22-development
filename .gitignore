@@ -94,3 +94,7 @@ desktop.ini
 *.db
 *.pid
 *.seed
+
+# 分片实物仓库与运行期状态快照
+backend/data/
+data/shard_vault/

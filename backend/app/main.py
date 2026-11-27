@@ -5,11 +5,14 @@
 """
 from __future__ import annotations
 
-from fastapi import FastAPI
+from __future__ import annotations
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.routers import ROUTERS
+from app.services.shard_vault import vault
 from app.store import store
 
 app = FastAPI(title="拾影工坊 · 音视频采集与转写结构化平台", version="1.0.0")
@@ -21,6 +24,28 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def persist_state_after_mutation(request: Request, call_next):
+    """任何 /api 写操作完成后原子快照内存表，保证登记状态可随重启恢复。
+
+    实际片段字节与回执由 ShardVault 自行即时落盘；这里只兜底通用资源表。
+    """
+    response = await call_next(request)
+    if request.url.path.startswith("/api") and request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
+        try:
+            store.save_snapshot()
+        except Exception:
+            pass
+    return response
+
+
+@app.on_event("startup")
+def _reconcile_vault_on_startup() -> None:
+    # 导入时已扫描一次；启动钩子再显式对账，日志/探针可感知恢复结果。
+    summary = vault.reconcile()
+    print(f"[shard-vault] startup reconcile: {summary}")
 
 @app.get("/api/health")
 def health() -> dict[str, object]:
